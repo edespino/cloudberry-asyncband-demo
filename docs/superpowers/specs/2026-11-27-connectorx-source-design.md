@@ -1,8 +1,8 @@
 # Design: a ConnectorX source for Apache Cloudberry over parallel retrieve
 
-Date: 2026-11-27. Status: draft for Ed's approval. Nothing here is built.
+Date: 2026-11-27. Status: approved by Ed on 2026-11-27 ("go with your recommendations fully"). Nothing here is built yet.
 
-Sentences marked **Lead's call** are choices made while writing this. Ed did not make them and can change them. Section 11 lists the questions only Ed can answer.
+Sentences marked **Lead's call** are choices the lead made while writing this. Ed approved them as a set and can still change any of them. Section 11 records the six open questions and how each was settled.
 
 ## 1. Intent
 
@@ -11,6 +11,15 @@ A data scientist with pandas or Polars and no Spark pulls a large table out of C
 This project turns that into something a notebook user can install and call: one function that takes a connection string and a query and returns a dataframe, reading from every segment at once.
 
 Why now: the demo is done, its numbers are published, and Ed chose to move to the design. Why this shape: Ed wants Asyncband to do real work in it, and wants ConnectorX because it already has users and already knows how to turn Postgres rows into Arrow.
+
+From Ed's opportunity note (taken as given, not checked by the lead):
+
+- Parallel retrieve cursors exist in Cloudberry, Greenplum, and EDB's WarehousePG. No friendly client uses them.
+- The only existing parallel path into a compute engine is the Greenplum Spark connector, which is commercial and needs Spark.
+- ConnectorX has no Greenplum or Cloudberry source. Its own research paper argues that client side partitioning causes load imbalance and proposes server side result partitioning. Parallel retrieve is that.
+- Still unproven: how many users have this pain, whether segments are reachable in Kubernetes deployments, and whether stock ConnectorX already runs against Cloudberry through its Postgres source.
+
+The last of those can be answered on the cluster now and is the first spike (section 10). The note's plan was to propose a Cloudberry source to the ConnectorX maintainers if the numbers held. The numbers held against the coordinator and not against gpfdist, and Ed chose a separate package first (section 6.1).
 
 ## 2. Goals
 
@@ -83,7 +92,7 @@ Two decisions were made in conversation before this document.
 
 ## 7. Design
 
-Three pieces. Names are placeholders (section 11).
+Three pieces: `segfetch-core`, `segfetch-connectorx`, and the Python package `segfetch`.
 
 ```
 Python:   read_sql(conn, query, ...)  ->  Arrow / Polars / pandas
@@ -146,7 +155,7 @@ A second Rust crate. It depends on the core and on `connectorx` with `dst_arrow`
 
 - One extension module built with pyo3 and maturin. **Lead's call**, because it is what ConnectorX itself uses.
 - `read_sql(conn, query, *, return_type="arrow", max_open=None, batch_rows=100_000, connect_timeout=10, idle_timeout=120)`.
-    - `conn` is a URL: `cloudberry://user:password@coordinator:5432/db`.
+    - `conn` is an ordinary Postgres URL pointing at the coordinator: `postgresql://user:password@coordinator:5432/db`. No new URL scheme.
     - `return_type` is `"arrow"`, `"polars"`, or `"pandas"`. The module produces Arrow. The other two are a conversion in Python.
 - The GIL is released for the whole read.
 - Ctrl-C in a notebook requests shutdown and raises `KeyboardInterrupt` after the rollback.
@@ -157,22 +166,22 @@ A second Rust crate. It depends on the core and on `connectorx` with `dst_arrow`
 ### 7.4 What a user sees
 
 ```python
-import cbretrieve  # placeholder name
+import segfetch
 
-df = cbretrieve.read_sql(
-    "cloudberry://analyst@cdw:5432/warehouse",
+df = segfetch.read_sql(
+    "postgresql://analyst@cdw:5432/warehouse",
     "SELECT * FROM events WHERE day = '2026-11-01'",
     return_type="polars",
 )
 ```
 
 ```
-cbretrieve.ExportError: segment sdw1:6001 stopped: terminating connection due to
+segfetch.ExportError: segment sdw1:6001 stopped: terminating connection due to
 administrator command. 7 other streams cancelled, transaction rolled back.
 ```
 
 ```
-cbretrieve.UnreachableSegments: cannot connect to sdw1:6000, sdw1:6001, sdw1:6002,
+segfetch.UnreachableSegments: cannot connect to sdw1:6000, sdw1:6001, sdw1:6002,
 sdw1:6003 from this machine. Parallel retrieve needs a direct connection to every
 segment host.
 ```
@@ -191,7 +200,7 @@ segment host.
 
 Not built now, and not ruled out by this design:
 
-- Offering the source to ConnectorX. The source crate keeps to ConnectorX's trait shapes and type system so the move would be mostly a change of home. The Asyncband dependency would be the thing to discuss with them.
+- Offering the source to ConnectorX. The source crate keeps to ConnectorX's trait shapes and type system so the move would be mostly a change of home. The Asyncband dependency would be the thing to discuss with them. Ed's note points at the argument to make: their own paper asks databases for server side result partitioning.
 - Binary results, if the spike in section 10 finds that `RETRIEVE` supports them.
 - TLS to the coordinator and segments.
 - An Arrow record batch iterator for results that do not fit in memory. ConnectorX has `ArrowStreamDestination`; the first version collects everything.
@@ -200,23 +209,26 @@ Not built now, and not ruled out by this design:
 
 Each step ends with something that runs on the real cluster.
 
-1. **Two spikes, throwaway.** (a) Put the demo's rows through an Asyncband bounded queue to a blocking consumer thread and measure the cost against the demo's direct path. If the queue costs more than 10 percent, come back to Ed before going on. (b) Try `RETRIEVE` over the extended protocol with binary results.
+1. **Three spikes, throwaway.**
+    - (a) Run stock ConnectorX against the cluster through its Postgres source, with and without `partition_on`. This answers the open question in Ed's note and gives the number this project has to beat: what a ConnectorX user gets today.
+    - (b) Put the demo's rows through an Asyncband bounded queue to a blocking consumer thread and measure the cost against the demo's direct path. If the queue costs more than 10 percent, come back to Ed before going on.
+    - (c) Try `RETRIEVE` over the extended protocol with binary results.
 2. **Core:** `start`, streams, `finish`, with the real cluster tests.
 3. **Source:** the ConnectorX traits and transport, into Arrow from a Rust test.
 4. **Python:** `read_sql` returning Arrow, then Polars and pandas.
 5. **Failure behavior through Python**, including Ctrl-C and the unreachable segment error.
 6. **Benchmark and README.**
 
-## 11. Questions for Ed
+## 11. The six questions, as settled
 
-These change what gets built or where, and nothing in the repo answers them.
+Ed answered all six with "go with your recommendations fully" on 2026-11-27. Each line is the lead's recommendation, now the decision.
 
-1. **Names.** The core crate, the source crate, the Python package, and the URL scheme. No "apache" in any of them. `docs/BACKGROUND.md` says to confirm the use of "Cloudberry" in a name with the Cloudberry PPMC. This document uses `cbretrieve` as a placeholder only.
-2. **Home.** A new repository, or a directory in this one. This repo calls itself throwaway.
-3. **The gate.** `docs/BACKGROUND.md` section 9 set a bar before treating this as more than a community demo: two of five customer conversations describing painful exports. Does building start now, or after that?
-4. **SynxDB.** Everything was tested on Apache Cloudberry 2.2.0 only. Is SynxDB a required target for the first version, and which version?
-5. **Credentials and TLS.** The demo used a `trust` login and no TLS. Does the first version need password authentication only, or TLS as well?
-6. **Asyncband version.** Pin the released 0.8.1 once the vote closes, or keep building against the vendored source until then.
+1. **Names.** Project `segfetch`. Crates `segfetch-core` and `segfetch-connectorx`. Python package `segfetch`. No new URL scheme; an ordinary `postgresql://` URL. The name carries neither "Apache" nor "Cloudberry", so nothing needs confirming with the Cloudberry PPMC, and it fits Greenplum and WarehousePG as well. `segfetch` was free on crates.io and PyPI on 2026-11-27. That is a lookup, not a trademark search, and nothing was reserved.
+2. **Home.** A new repository, separate from this demo, which stays throwaway. It starts as a local directory. Creating it on GitHub and pushing wait for Ed's word.
+3. **The gate.** Building starts now, with the spikes. The five customer conversations go on in parallel and are Ed's. Their outcome gates what comes after the first version: wider type and TLS work, SynxDB testing, and any approach to the ConnectorX maintainers.
+4. **SynxDB.** Not a required target for the first version. The first version is tested on Apache Cloudberry 2.2.0. SynxDB is tested when a cluster is available, and the README says what was tested.
+5. **Credentials and TLS.** Password authentication in the first version, as tokio-postgres provides it. No TLS in the first version; it is listed in section 9.
+6. **Asyncband version.** Build against the vendored 0.8.1 release candidate source while the vote is open. Pin `=0.8.1` from crates.io once it is released.
 
 ## 12. Left to the builder
 
