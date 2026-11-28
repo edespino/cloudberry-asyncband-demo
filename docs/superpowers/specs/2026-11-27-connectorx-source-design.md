@@ -2,6 +2,8 @@
 
 Date: 2026-11-27. Status: approved by Ed on 2026-11-27 ("go with your recommendations fully"). Nothing here is built yet.
 
+**Superseded on 2026-11-28.** Revision 2 of this design (binary results, several readers) lives in the `segfetch` repository at `docs/superpowers/specs/2026-11-27-connectorx-source-design.md`. This copy is revision 1 and is kept as it was approved.
+
 Sentences marked **Lead's call** are choices the lead made while writing this. Ed approved them as a set and can still change any of them. Section 11 records the six open questions and how each was settled.
 
 ## 1. Intent

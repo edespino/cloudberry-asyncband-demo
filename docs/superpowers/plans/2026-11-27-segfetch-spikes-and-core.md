@@ -1,5 +1,7 @@
 # segfetch: Spikes and Retrieve Core Implementation Plan
 
+**Note, 2026-11-28.** Tasks 1 to 3 (the spikes) were done from this plan. Tasks 4 to 9 were replaced by `docs/superpowers/plans/2026-11-28-segfetch-core.md` in the `segfetch` repository, which the core was built from.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Answer the three open technical questions with throwaway spikes, then build `segfetch-core`, a Rust library that exports one query from Cloudberry segments through parallel retrieve cursors with Asyncband doing admission, backpressure, and cancellation.
